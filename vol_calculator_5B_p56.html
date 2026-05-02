@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 複合立體切割模擬器</title>
+    <!-- 引入 Tailwind CSS (用於樣式設計) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- 引入 Babel (讓瀏覽器能讀懂 React 的 JSX 語法) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        /* 自訂動畫效果 */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.5s ease-out forwards;
+        }
+        body {
+            /* 防止平板上雙擊放大 */
+            touch-action: manipulation;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <!-- React 應用程式的掛載點 -->
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- 自訂圖示元件 (取代原本的 lucide-react，讓單檔網頁也能直接顯示) ---
+        const ArrowLeft = ({ className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>;
+        const Scissors = ({ className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>;
+        const Check = ({ className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M20 6 9 17l-5-5"/></svg>;
+        const X = ({ className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>;
+        const RotateCcw = ({ className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>;
+        const Box = ({ className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>;
+
+        // --- 共用的 3D 長方體繪製元件 (斜二測畫法) ---
+        const Prism = ({ x, y, w, h, dx, dy, colorFront, colorTop, colorSide, stroke }) => (
+          <g stroke={stroke} strokeWidth="2" strokeLinejoin="round">
+            <polygon points={`${x},${y} ${x+w},${y} ${x+w+dx},${y+dy} ${x+dx},${y+dy}`} fill={colorTop} />
+            <polygon points={`${x+w},${y} ${x+w+dx},${y+dy} ${x+w+dx},${y+h+dy} ${x+w},${y+h}`} fill={colorSide} />
+            <rect x={x} y={y} width={w} height={h} fill={colorFront} />
+          </g>
+        );
+
+        // --- 形狀與切割資料設定 ---
+        const SHAPE_DATA = {
+          L: {
+            name: "圖一：L 形立體",
+            desc: "這是一個 L 形狀的立體。請觀察圖片，找出它的長、闊、高。",
+            unit: "cm",
+            color: "bg-blue-100",
+            borderColor: "border-blue-500",
+            viewBox: "-30 -60 260 240", 
+            fullSvg: (
+              <g stroke="#2c5282" strokeWidth="2" strokeLinejoin="round">
+                <polygon points="0,80 80,80 120,40 40,40" fill="#a9c8ea" />
+                <polygon points="80,0 160,0 200,-40 120,-40" fill="#a9c8ea" />
+                <polygon points="160,0 200,-40 200,120 160,160" fill="#6a98cf" />
+                <polygon points="0,80 80,80 80,0 160,0 160,160 0,160" fill="#8cb4e2" />
+              </g>
+            ),
+            cuts: {
+              V: {
+                name: "垂直切割",
+                knives: [{ start: {x: 80, y: -60}, end: {x: 80, y: 170}, angle: 0 }],
+                parts: [
+                  { 
+                    id: 'lv1', name: "左邊長方體", target: [8, 8, 8], animOffset: { x: -20, y: 0 },
+                    svg: <Prism x={0} y={80} w={80} h={80} dx={40} dy={-40} colorFront="#8cb4e2" colorTop="#a9c8ea" colorSide="#6a98cf" stroke="#2c5282" /> 
+                  },
+                  { 
+                    id: 'lv2', name: "右邊長方體", target: [8, 8, 16], animOffset: { x: 20, y: 0 },
+                    svg: <Prism x={80} y={0} w={80} h={160} dx={40} dy={-40} colorFront="#8cb4e2" colorTop="#a9c8ea" colorSide="#6a98cf" stroke="#2c5282" /> 
+                  }
+                ]
+              },
+              H: {
+                name: "水平切割",
+                knives: [{ start: {x: -30, y: 80}, end: {x: 190, y: 80}, angle: -90 }],
+                parts: [
+                  { 
+                    id: 'lh1', name: "底部長方體", target: [8, 16, 8], animOffset: { x: 0, y: 20 },
+                    svg: <Prism x={0} y={80} w={160} h={80} dx={40} dy={-40} colorFront="#8cb4e2" colorTop="#a9c8ea" colorSide="#6a98cf" stroke="#2c5282" /> 
+                  },
+                  { 
+                    id: 'lh2', name: "右上長方體", target: [8, 8, 8], animOffset: { x: 0, y: -20 },
+                    svg: <Prism x={80} y={0} w={80} h={80} dx={40} dy={-40} colorFront="#8cb4e2" colorTop="#a9c8ea" colorSide="#6a98cf" stroke="#2c5282" /> 
+                  }
+                ]
+              }
+            }
+          },
+          U: {
+            name: "圖二：U 形立體",
+            desc: "這是一個 U 形狀的凹字立體。請仔細觀察各部分的長、闊、高！",
+            unit: "m",
+            color: "bg-yellow-50",
+            borderColor: "border-yellow-500",
+            viewBox: "-30 -45 225 175",
+            fullSvg: (
+              <g stroke="#b7791f" strokeWidth="2" strokeLinejoin="round">
+                <polygon points="0,0 50,0 75,-25 25,-25" fill="#fdf0b4" />
+                <polygon points="110,0 140,0 165,-25 135,-25" fill="#fdf0b4" />
+                <polygon points="50,50 110,50 135,25 75,25" fill="#fdf0b4" />
+                <polygon points="140,0 165,-25 165,85 140,110" fill="#e6c55d" />
+                <polygon points="50,0 75,-25 75,25 50,50" fill="#e6c55d" />
+                <polygon points="0,0 50,0 50,50 110,50 110,0 140,0 140,110 0,110" fill="#fce38a" />
+              </g>
+            ),
+            cuts: {
+              V: {
+                name: "垂直切割 (切兩刀)",
+                knives: [
+                  { start: {x: 50, y: -50}, end: {x: 50, y: 130}, angle: 0 },
+                  { start: {x: 110, y: -50}, end: {x: 110, y: 130}, angle: 0 }
+                ],
+                parts: [
+                  { 
+                    id: 'uv1', name: "左邊柱子", target: [5, 5, 11], animOffset: { x: -25, y: 0 },
+                    svg: <Prism x={0} y={0} w={50} h={110} dx={25} dy={-25} colorFront="#fce38a" colorTop="#fdf0b4" colorSide="#e6c55d" stroke="#b7791f" /> 
+                  },
+                  { 
+                    id: 'uv2', name: "中間底部", target: [5, 6, 6], animOffset: { x: 0, y: 15 },
+                    svg: <Prism x={50} y={50} w={60} h={60} dx={25} dy={-25} colorFront="#fce38a" colorTop="#fdf0b4" colorSide="#e6c55d" stroke="#b7791f" /> 
+                  },
+                  { 
+                    id: 'uv3', name: "右邊柱子", target: [5, 3, 11], animOffset: { x: 25, y: 0 },
+                    svg: <Prism x={110} y={0} w={30} h={110} dx={25} dy={-25} colorFront="#fce38a" colorTop="#fdf0b4" colorSide="#e6c55d" stroke="#b7791f" /> 
+                  }
+                ]
+              },
+              H: {
+                name: "水平切割",
+                knives: [{ start: {x: -20, y: 50}, end: {x: 160, y: 50}, angle: -90 }],
+                parts: [
+                  { 
+                    id: 'uh1', name: "左上方長方體", target: [5, 5, 5], animOffset: { x: -15, y: -20 },
+                    svg: <Prism x={0} y={0} w={50} h={50} dx={25} dy={-25} colorFront="#fce38a" colorTop="#fdf0b4" colorSide="#e6c55d" stroke="#b7791f" /> 
+                  },
+                  { 
+                    id: 'uh2', name: "右上方長方體", target: [5, 3, 5], animOffset: { x: 15, y: -20 },
+                    svg: <Prism x={110} y={0} w={30} h={50} dx={25} dy={-25} colorFront="#fce38a" colorTop="#fdf0b4" colorSide="#e6c55d" stroke="#b7791f" /> 
+                  },
+                  { 
+                    id: 'uh3', name: "底部大長方體", target: [5, 14, 6], animOffset: { x: 0, y: 20 },
+                    svg: <Prism x={0} y={50} w={140} h={60} dx={25} dy={-25} colorFront="#fce38a" colorTop="#fdf0b4" colorSide="#e6c55d" stroke="#b7791f" /> 
+                  }
+                ]
+              }
+            }
+          }
+        };
+
+        // --- 主程式 ---
+        function App() {
+          const [step, setStep] = useState(1); 
+          const [activeShape, setActiveShape] = useState(null);
+          const [activeCut, setActiveCut] = useState(null);
+          const [isSplit, setIsSplit] = useState(false);
+          const [isCutting, setIsCutting] = useState(false);
+          const [knifeStart, setKnifeStart] = useState(true);
+          const [inputs, setInputs] = useState({});
+          const [feedback, setFeedback] = useState({});
+
+          const handleSelectShape = (shapeId) => {
+            setActiveShape(shapeId);
+            setStep(2);
+          };
+
+          const handleSelectCut = (cutId) => {
+            setActiveCut(cutId);
+            setIsSplit(false);
+            setIsCutting(true);
+            setKnifeStart(true);
+
+            const initialInputs = {};
+            const initialFeedback = {};
+            SHAPE_DATA[activeShape].cuts[cutId].parts.forEach(p => {
+              initialInputs[p.id] = { l: '', w: '', h: '' };
+              initialFeedback[p.id] = null;
+            });
+            setInputs(initialInputs);
+            setFeedback(initialFeedback);
+
+            setTimeout(() => setKnifeStart(false), 50);
+            setTimeout(() => { setIsCutting(false); setIsSplit(true); }, 800);
+            setTimeout(() => setStep(3), 2000);
+          };
+
+          const handleInputChange = (partId, field, value) => {
+            setInputs(prev => ({
+              ...prev,
+              [partId]: { ...prev[partId], [field]: value }
+            }));
+            setFeedback(prev => ({ ...prev, [partId]: null }));
+          };
+
+          const checkPart = (part) => {
+            const userL = parseFloat(inputs[part.id].l);
+            const userW = parseFloat(inputs[part.id].w);
+            const userH = parseFloat(inputs[part.id].h);
+
+            if (isNaN(userL) || isNaN(userW) || isNaN(userH)) {
+              setFeedback(prev => ({ ...prev, [part.id]: '請填寫所有欄位' }));
+              return;
+            }
+
+            const userDims = [userL, userW, userH].sort((a, b) => a - b);
+            const targetDims = [...part.target].sort((a, b) => a - b);
+            const isCorrect = userDims.every((val, index) => val === targetDims[index]);
+
+            if (isCorrect) {
+              setFeedback(prev => ({ ...prev, [part.id]: 'correct' }));
+            } else {
+              setFeedback(prev => ({ ...prev, [part.id]: 'incorrect' }));
+            }
+          };
+
+          const handleBackToStep2 = () => {
+            setStep(2);
+            setActiveCut(null);
+            setIsSplit(false);
+            setIsCutting(false);
+          };
+
+          const restart = () => {
+            setStep(1);
+            setActiveShape(null);
+            setActiveCut(null);
+            setIsSplit(false);
+            setIsCutting(false);
+            setInputs({});
+            setFeedback({});
+          };
+
+          const renderStep1 = () => (
+            <div className="flex flex-col items-center animate-fade-in">
+              <h2 className="text-2xl font-bold mb-6 text-gray-800">請選擇要練習的「3D 立體」圖形：</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full max-w-2xl">
+                {Object.entries(SHAPE_DATA).map(([id, data]) => (
+                  <button
+                    key={id}
+                    onClick={() => handleSelectShape(id)}
+                    className={`flex flex-col items-center p-8 rounded-2xl border-4 ${data.borderColor} hover:scale-105 transition-transform bg-white shadow-lg`}
+                  >
+                    <svg viewBox={data.viewBox} className="w-48 h-48 mb-4 drop-shadow-md">{data.fullSvg}</svg>
+                    <h3 className="text-xl font-bold text-gray-700">{data.name}</h3>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+
+          const renderStep2 = () => {
+            const shape = SHAPE_DATA[activeShape];
+            return (
+              <div className="flex flex-col items-center animate-fade-in w-full max-w-3xl">
+                <button onClick={restart} className="self-start flex items-center text-gray-500 hover:text-gray-800 mb-4 font-bold">
+                  <ArrowLeft className="w-5 h-5 mr-1" /> 返回重選
+                </button>
+                
+                <div className={`p-8 rounded-2xl w-full flex flex-col items-center shadow-md ${shape.color} border-2 ${shape.borderColor}`}>
+                <div className="relative w-64 h-64 mb-6 drop-shadow-xl flex justify-center items-center">
+                  <svg viewBox={shape.viewBox} className="w-full h-full">
+                    {activeCut ? (
+                      <>
+                        {/* 底層：預先放好各個小積木，準備觸發移動動畫 */}
+                        {shape.cuts[activeCut].parts.map(part => (
+                          <g
+                            key={`anim-${part.id}`}
+                            style={{
+                              transform: isSplit ? `translate(${part.animOffset.x}px, ${part.animOffset.y}px)` : 'translate(0px, 0px)',
+                              transition: 'transform 0.8s cubic-bezier(0.34, 1.56, 0.64, 1)'
+                            }}
+                          >
+                            {part.svg}
+                          </g>
+                        ))}
+
+                        {/* 覆蓋層：在真正分開前，顯示完整的圖形蓋住醜陋的 3D 內部接縫，避免視覺上提早分離 */}
+                        {!isSplit && (
+                          <g>
+                            {shape.fullSvg}
+                          </g>
+                        )}
+
+                        {/* 最上層：切割小刀動畫 */}
+                        {isCutting && shape.cuts[activeCut].knives.map((k, i) => (
+                          <g
+                            key={`knife-${i}`}
+                            style={{
+                              transform: `translate(${knifeStart ? k.start.x : k.end.x}px, ${knifeStart ? k.start.y : k.end.y}px) rotate(${k.angle}deg)`,
+                              transition: 'transform 0.7s ease-in-out'
+                            }}
+                          >
+                            <rect x="-6" y="-45" width="12" height="45" fill="#4a5568" rx="2" />
+                            <rect x="-3" y="-35" width="6" height="10" fill="#e53e3e" rx="1" />
+                            <polygon points="-4,0 4,0 4,20 -4,30" fill="#e2e8f0" stroke="#718096" strokeWidth="1" />
+                          </g>
+                        ))}
+                      </>
+                    ) : (
+                      shape.fullSvg
+                    )}
+                  </svg>
+                </div>
+
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">{shape.name}</h2>
+                <p className="text-gray-700 mb-8 font-medium">{shape.desc}</p>
+                
+                {activeCut ? (
+                  <div className="flex flex-col items-center text-blue-600 font-bold text-xl py-2 animate-pulse">
+                    <Scissors className="w-8 h-8 mb-2" />
+                    <p>{isCutting ? "俐落切割中..." : "分離積木中..."}</p>
+                  </div>
+                ) : (
+                  <>
+                    <h3 className="text-xl font-bold mb-4 flex items-center text-gray-800">
+                        <Scissors className="w-6 h-6 mr-2" /> 你想如何切割這個立體？
+                      </h3>
+                      <div className="flex gap-4">
+                        {Object.entries(shape.cuts).map(([cutId, cutData]) => (
+                          <button
+                            key={cutId}
+                            onClick={() => handleSelectCut(cutId)}
+                            className="bg-white border-2 border-gray-400 px-6 py-3 rounded-xl font-bold text-gray-700 hover:bg-gray-50 hover:border-blue-500 hover:text-blue-600 transition-colors shadow-sm active:scale-95"
+                          >
+                            {cutData.name}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          };
+
+          const renderStep3 = () => {
+            const shape = SHAPE_DATA[activeShape];
+            const cut = shape.cuts[activeCut];
+            const parts = cut.parts;
+            
+            const allCorrect = parts.every(p => feedback[p.id] === 'correct');
+            const totalVolume = parts.reduce((sum, p) => sum + (p.target[0] * p.target[1] * p.target[2]), 0);
+
+            return (
+              <div className="flex flex-col items-center animate-fade-in w-full max-w-5xl">
+                <div className="w-full flex justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-sm border border-gray-200">
+                   <button onClick={handleBackToStep2} className="flex items-center text-gray-500 hover:text-blue-600 font-bold transition-colors">
+                    <ArrowLeft className="w-5 h-5 mr-1" /> 重新選擇切割方式
+                  </button>
+                  <h2 className="text-2xl font-bold text-gray-800">{cut.name} - 分步計算體積</h2>
+                </div>
+
+                <div className="w-full bg-white rounded-2xl shadow-sm p-6 mb-8 border-2 border-dashed border-gray-300 flex flex-col items-center">
+                  <h3 className="text-lg font-bold text-gray-500 mb-2 flex items-center">
+                    <Box className="w-5 h-5 mr-2" /> 切割後的整體結構參考
+                  </h3>
+                  <svg viewBox={shape.viewBox} className="w-48 h-48 drop-shadow-lg">
+                    {parts.map(part => (
+                      <g key={`ref-${part.id}`} style={{ transform: `translate(${part.animOffset.x}px, ${part.animOffset.y}px)` }}>
+                        {part.svg}
+                      </g>
+                    ))}
+                  </svg>
+                </div>
+
+                <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {parts.map(part => {
+                    const isCorrect = feedback[part.id] === 'correct';
+                    const isError = feedback[part.id] === 'incorrect' || feedback[part.id] === '請填寫所有欄位';
+                    const vol = isCorrect ? part.target[0] * part.target[1] * part.target[2] : '?';
+
+                    return (
+                      <div key={part.id} className={`bg-white rounded-2xl shadow-md p-6 border-4 transition-colors ${isCorrect ? 'border-green-500' : isError ? 'border-red-400' : 'border-gray-100'}`}>
+                        <div className="flex justify-center mb-6 h-40 items-center">
+                          <svg viewBox={shape.viewBox} className="w-full h-full max-h-40 drop-shadow-md">{part.svg}</svg>
+                        </div>
+                        <h3 className="text-lg font-bold text-center text-gray-800 mb-4 pb-2 border-b-2 border-gray-100">{part.name}</h3>
+                        
+                        <div className="space-y-3 mb-6">
+                          <div className="flex items-center justify-between bg-gray-50 p-2 rounded-lg">
+                            <label className="text-sm text-gray-700 font-bold">長:</label>
+                            <div className="flex items-center">
+                              <input type="number" disabled={isCorrect} value={inputs[part.id].l} onChange={(e) => handleInputChange(part.id, 'l', e.target.value)} className="w-20 border-2 border-gray-300 rounded p-1 text-center font-bold focus:border-blue-500 outline-none transition-colors" />
+                              <span className="ml-2 w-6 text-left text-sm text-gray-600 font-bold">{shape.unit}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between bg-gray-50 p-2 rounded-lg">
+                            <label className="text-sm text-gray-700 font-bold">闊:</label>
+                            <div className="flex items-center">
+                              <input type="number" disabled={isCorrect} value={inputs[part.id].w} onChange={(e) => handleInputChange(part.id, 'w', e.target.value)} className="w-20 border-2 border-gray-300 rounded p-1 text-center font-bold focus:border-blue-500 outline-none transition-colors" />
+                              <span className="ml-2 w-6 text-left text-sm text-gray-600 font-bold">{shape.unit}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between bg-gray-50 p-2 rounded-lg">
+                            <label className="text-sm text-gray-700 font-bold">高:</label>
+                            <div className="flex items-center">
+                              <input type="number" disabled={isCorrect} value={inputs[part.id].h} onChange={(e) => handleInputChange(part.id, 'h', e.target.value)} className="w-20 border-2 border-gray-300 rounded p-1 text-center font-bold focus:border-blue-500 outline-none transition-colors" />
+                              <span className="ml-2 w-6 text-left text-sm text-gray-600 font-bold">{shape.unit}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {!isCorrect && (
+                          <button 
+                            onClick={() => checkPart(part)}
+                            className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-transform hover:scale-105 active:scale-95 shadow-md"
+                          >
+                            驗證尺寸
+                          </button>
+                        )}
+
+                        {isCorrect && (
+                          <div className="bg-green-100 text-green-800 p-4 rounded-xl text-center flex flex-col items-center shadow-inner">
+                            <Check className="w-8 h-8 mb-1 text-green-600" />
+                            <div className="font-bold text-lg mb-1 tracking-wider text-green-700">
+                              {inputs[part.id].l} × {inputs[part.id].w} × {inputs[part.id].h}
+                            </div>
+                            <div className="font-black text-xl">
+                              體積 = {vol} {shape.unit}³
+                            </div>
+                          </div>
+                        )}
+
+                        {isError && (
+                          <div className="text-red-600 text-sm mt-3 text-center flex items-center justify-center font-bold bg-red-50 p-2 rounded-lg">
+                            <X className="w-5 h-5 mr-1" /> {feedback[part.id] === 'incorrect' ? '尺寸不對，請重新觀察圖片！' : feedback[part.id]}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {allCorrect && (
+                  <div className="mt-10 bg-gradient-to-r from-green-400 to-green-600 text-white p-8 rounded-2xl w-full text-center shadow-xl animate-fade-in flex flex-col items-center">
+                    <Box className="w-16 h-16 mb-4 text-white drop-shadow-md" />
+                    <h2 className="text-3xl font-black mb-4 tracking-wider">🎉 太棒了！全部計算正確！</h2>
+                    <div className="bg-white/20 p-6 rounded-xl w-full max-w-2xl backdrop-blur-sm">
+                      <p className="text-xl font-bold mb-2">此複合立體的總體積為：</p>
+                      <div className="text-4xl font-black tracking-widest mt-2 flex justify-center items-center flex-wrap gap-2">
+                        {parts.map(p => p.target[0]*p.target[1]*p.target[2]).join(' + ')} 
+                        <span className="text-yellow-300 mx-2">=</span> 
+                        <span className="text-5xl text-yellow-300 underline decoration-4 underline-offset-8 whitespace-nowrap">{totalVolume} {shape.unit}³</span>
+                      </div>
+                    </div>
+                    <button 
+                      onClick={restart}
+                      className="mt-8 flex items-center bg-white text-green-700 px-8 py-3 rounded-full font-black text-lg hover:bg-green-50 hover:scale-105 transition-all shadow-lg"
+                    >
+                      <RotateCcw className="w-6 h-6 mr-2" /> 練習另一題
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          };
+
+          return (
+            <div className="p-4 md:p-8 font-sans">
+              <div className="max-w-6xl mx-auto">
+                <header className="mb-10 text-center bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
+                  <h1 className="text-3xl md:text-5xl font-black text-blue-800 mb-3 tracking-wide">
+                    🔪 3D 複合立體切割模擬器
+                  </h1>
+                  <p className="text-gray-600 text-lg font-medium">將複雜立體切成簡單的小長方體，觀察「長、闊、高」，輕鬆算出總體積！(課本P.56)</p>
+                </header>
+
+                <main className="flex justify-center">
+                  {step === 1 && renderStep1()}
+                  {step === 2 && renderStep2()}
+                  {step === 3 && renderStep3()}
+                </main>
+              </div>
+            </div>
+          );
+        }
+
+        // --- 將 React 渲染到網頁上 ---
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
